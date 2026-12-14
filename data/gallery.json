@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "id": "image-01",
+    "thumbLabel": "IMAGE 01",
+    "thumb": "img/image-01.jpg",
+    "group": "A"
+  }
+]
