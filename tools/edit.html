@@ -835,7 +835,8 @@ saveBtn.addEventListener("click", async () => {
       await putFile(`posts/${category}/${oldTitle}.html`, utf8ToBase64(postBody), `Update post: ${oldTitle}`, oldSha, token);
     }
 
-    const entry = { id: newTitle, label: newTitle };
+    const entry = Object.assign({}, list[index], { id: newTitle, label: newTitle }); // 날짜 같은 다른 정보는 그대로 둬요
+    delete entry.locked;
     if (locked) entry.locked = true;
     list[index] = entry;
 
