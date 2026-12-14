@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="../config.js"></script>
+<script src="embed.js?v=20261114a"></script>
+<script src="commit.js?v=20261114a"></script>
+<script src="dedupe.js?v=20261114a"></script>
+<title>갤러리 사진 업로드 도구</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 40px 20px;
+    background: #f2f2f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    color: #1d1d1f;
+  }
+  main {
+    max-width: 640px;
+    margin: 0 auto;
+    background: #fff;
+    border-radius: 14px;
+    padding: 32px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.08);
+  }
+  h1 { margin: 0 0 6px; font-size: 20px; }
+  p.hint { margin: 0 0 20px; color: #6e6e73; font-size: 13px; line-height: 1.6; }
+  details {
+    margin-bottom: 24px;
+    padding: 12px 14px;
+    border: 1px solid rgba(0,0,0,.1);
+    border-radius: 8px;
+    background: #fafafa;
+    font-size: 12.5px;
+    line-height: 1.8;
+    color: #444;
+  }
+  details summary { cursor: pointer; font-weight: 600; color: #1d1d1f; }
+  details ol { margin: 10px 0 0; padding-left: 18px; }
+  details code { background: #eee; padding: 1px 5px; border-radius: 4px; }
+  label { display: block; margin: 18px 0 6px; font-size: 13px; font-weight: 600; }
+  input[type="text"], input[type="password"], select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid rgba(0,0,0,.12);
+    border-radius: 8px;
+    font: inherit;
+    font-size: 13px;
+  }
+  input[type="file"] { font-size: 13px; }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+  .checkbox-row input { width: auto; }
+  .checkbox-row label { margin: 0; font-size: 13px; font-weight: 400; }
+  button {
+    margin-top: 22px;
+    padding: 10px 20px;
+    border: 0;
+    border-radius: 8px;
+    background: #0a84ff;
+    color: #fff;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  .status { margin-top: 14px; font-size: 12.5px; color: #6e6e73; white-space: pre-line; }
+  .status.error { color: #d32f2f; }
+  .status.done { color: #1a8a3e; font-weight: 600; }
+  .drop { padding: 12px; border: 1px dashed rgba(0,0,0,.18); border-radius: 8px; background: #fafafa; }
+  .drop.over { border-color: #0a84ff; background: #f0f7ff; }
+  .drop p { margin: 0 0 10px; font-size: 12.5px; color: #6e6e73; line-height: 1.6; }
+  .drop input[type=file] { width: 100%; font-size: 13px; }
+  .picked { display: flex; flex-wrap: wrap; gap: 8px; }
+  .picked:not(:empty) { margin-bottom: 10px; }
+  .picked div { position: relative; width: 84px; height: 84px; }
+  .picked img { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid rgba(0,0,0,.1); display: block; }
+  .picked button { position: absolute; top: 3px; right: 3px; margin: 0; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.6); font-size: 12px; line-height: 22px; }
+  .picked i { position: absolute; left: 4px; bottom: 3px; font: 600 10px/1 ui-monospace, monospace; color: #fff; text-shadow: 0 0 3px rgba(0,0,0,.8); font-style: normal; }
+</style>
+</head>
+<body>
+<main>
+  <h1>갤러리 사진 업로드 도구</h1>
+  <p class="hint">
+    사진 + 제목만 넣고 업로드하면, 사진 저장 → <code>data/gallery.json</code> 항목 추가 →
+    <code>posts/gallery/</code> 본문 파일 생성까지 한 번에 처리돼요.
+    번호(<code>image-08</code> 등)는 자동으로 매겨집니다.
+    사진을 여러 장 고르면, 한 게시물 안에 고른 순서대로 전부 들어가요 (썸네일은 첫 번째 사진).
+  </p>
+
+  <details>
+    <summary>GitHub 토큰은 어떻게 만들어요? (처음 한 번만)</summary>
+    <ol>
+      <li>GitHub 로그인 후 <code>github.com/settings/personal-access-tokens/new</code> 접속</li>
+      <li>Repository access → <b>Only select repositories</b> 선택 → <code>내 아이디/내 저장소</code> 선택</li>
+      <li>Permissions → <b>Contents</b> → <b>Read and write</b>로 설정</li>
+      <li>Generate token → 생성된 토큰(<code>github_pat_...</code>) 복사</li>
+      <li>아래 칸에 붙여넣기 — 이 브라우저에만 저장되고, 딱 이 저장소에만 쓸 수 있어요</li>
+    </ol>
+  </details>
+
+  <label for="token">GitHub 토큰</label>
+  <input type="password" id="token" placeholder="github_pat_...">
+
+  <label for="photo">사진 (여러 장이면 한 게시물에 같이 들어가요)</label>
+  <div class="drop" id="drop">
+    <p>사진을 <b>복사해서 붙여넣기</b>(Ctrl+V / 길게 눌러 붙여넣기) 하거나, 여기로 끌어다 놓거나, 아래에서 골라주세요</p>
+    <div class="picked" id="picked"></div>
+    <input type="file" id="photo" accept="image/*" multiple>
+  </div>
+
+  <label for="title">제목</label>
+  <input type="text" id="title" placeholder="예: 사진 1">
+
+  <label for="group">갤러리 구분</label>
+  <select id="group"></select>
+  <script>(function(){var s=document.currentScript.previousElementSibling;(SITE_CONFIG.galleryGroups||[["A","전체"]]).forEach(function(g){var o=document.createElement("option");o.value=g[0];o.textContent=g[1];s.appendChild(o);});})();</script>
+
+  <div class="checkbox-row">
+    <input type="checkbox" id="blur-check">
+    <label for="blur-check">썸네일 블러 처리 (NSFW 등 주의 표시)</label>
+  </div>
+
+  <button id="upload-btn">업로드</button>
+  <p class="status" id="status"></p>
+</main>
+
+<script>
+const OWNER = SITE_CONFIG.github.owner;
+const REPO = SITE_CONFIG.github.repo;
+const BRANCH = SITE_CONFIG.github.branch || "main";
+const API = `https://api.github.com/repos/${OWNER}/${REPO}/contents`;
+
+const tokenInput = document.getElementById("token");
+const photoInput = document.getElementById("photo");
+const titleInput = document.getElementById("title");
+const groupSelect = document.getElementById("group");
+const blurCheck = document.getElementById("blur-check");
+const uploadBtn = document.getElementById("upload-btn");
+const status = document.getElementById("status");
+
+// 고른 사진 + 붙여넣은 사진을 같이 모아둬요 (순서대로 올라가요)
+let picked = [];
+const pickedBox = document.getElementById("picked"), drop = document.getElementById("drop");
+function addPhotos(files) {
+  files.filter(f => f && f.type.startsWith("image/")).forEach(f => picked.push({ file: f, url: URL.createObjectURL(f) }));
+  renderPicked();
+}
+function renderPicked() {
+  pickedBox.innerHTML = picked.map((p, i) => `<div><img src="${p.url}" alt=""><i>${i + 1}</i><button type="button" data-rm="${i}" aria-label="빼기">×</button></div>`).join("");
+  pickedBox.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { URL.revokeObjectURL(picked[+b.dataset.rm].url); picked.splice(+b.dataset.rm, 1); renderPicked(); });
+}
+photoInput.addEventListener("change", () => { addPhotos([...photoInput.files]); photoInput.value = ""; });
+document.addEventListener("paste", async e => {
+  let files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
+  if (!files.length) return;
+  e.preventDefault();
+  files = await uniqueImages(files);
+  addPhotos(files.map((f, i) => f.name && f.name !== "image.png" ? f : new File([f], `paste-${Date.now()}-${i}.${(f.type.split("/")[1] || "png")}`, { type: f.type })));
+  setStatus(`붙여넣은 사진 ${files.length}장을 추가했어요.`);
+});
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); addPhotos([...(e.dataTransfer?.files || [])]); });
+
+const savedToken = localStorage.getItem("gh_token");
+if (savedToken) tokenInput.value = savedToken;
+
+function setStatus(text, kind) {
+  status.textContent = text;
+  status.className = "status" + (kind ? " " + kind : "");
+}
+
+function escapeHtml(str) {
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  bytes.forEach(b => binary += String.fromCharCode(b));
+  return btoa(binary);
+}
+
+function base64ToUtf8(b64) {
+  const binary = atob(b64.replace(/\n/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// Photos land straight from phone cameras, often several MB and way
+// bigger than they'll ever render at — that's most of the site's slow
+// load. Downscale to a sane max dimension and re-encode as JPEG before
+// upload so the repo (and every visitor's download) stays light.
+async function compressImage(file, maxDim = 1600, quality = 0.85) {
+  const png = window.cleanTransparent ? await cleanTransparent(file) : null; // 투명 사진은 PNG 그대로
+  if (png) return png;
+  const bitmap = await createImageBitmap(file);
+  let { width, height } = bitmap;
+  if (Math.max(width, height) > maxDim) {
+    const scale = maxDim / Math.max(width, height);
+    width = Math.round(width * scale);
+    height = Math.round(height * scale);
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+  return blob || file;
+}
+
+async function putFile(path, base64Content, message, sha, retried) {
+  if (window.__batch) return window.__batch.put(path, base64Content); // 한 번에 저장 중이면 모아두기만
+  const token = tokenInput.value.trim();
+  const body = { message, content: base64Content, branch: BRANCH };
+  if (sha) body.sha = sha;
+
+  const res = await fetch(`${API}/${path}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json"
+    },
+    body: JSON.stringify(body)
+  });
+
+  if (res.ok) return;
+
+  const detail = await res.json().catch(() => ({}));
+
+  // The file's current sha didn't match what we sent — either no sha
+  // was supplied but one is required (422, e.g. a leftover file from a
+  // retried upload), or the sha we had is stale because something else
+  // touched the file since (409). Either way, fetch the current sha
+  // once and retry.
+  if (!retried && (res.status === 409 || (res.status === 422 && /sha/i.test(detail.message || "")))) {
+    const existing = await fetch(`${API}/${path}?ref=${BRANCH}`, { cache: "no-store",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
+    });
+    if (existing.ok) {
+      const existingFile = await existing.json();
+      return putFile(path, base64Content, message, existingFile.sha, true);
+    }
+  }
+
+  throw new Error(`${path} 저장 실패 (${res.status}): ${detail.message || "알 수 없는 오류"}`);
+}
+
+uploadBtn.addEventListener("click", async () => {
+  const token = tokenInput.value.trim();
+  const title = titleInput.value.trim();
+  const group = groupSelect.value;
+  const blur = blurCheck.checked;
+  const files = picked.map(p => p.file);
+
+  if (!token || !title || !files.length) {
+    setStatus("토큰, 제목, 사진을 모두 입력해주세요.", "error");
+    return;
+  }
+
+  localStorage.setItem("gh_token", token);
+  uploadBtn.disabled = true;
+
+  try {
+    window.__batch = await GHBatch.start(token); // 사진·글·목록을 저장 1번으로
+    setStatus("갤러리 목록 불러오는 중…");
+    const jsonRes = await fetch(`${API}/data/gallery.json?ref=${BRANCH}`, { cache: "no-store",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }
+    });
+    if (!jsonRes.ok) throw new Error(`gallery.json을 못 불러왔어요 (${jsonRes.status}) — 토큰 권한을 확인해주세요.`);
+    const jsonFile = await jsonRes.json();
+    const gallery = JSON.parse(base64ToUtf8(jsonFile.content));
+
+    let maxN = 0;
+    for (const item of gallery) {
+      const m = /^image-(\d+)$/.exec(item.id || "");
+      if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+    }
+    const nextN = maxN + 1;
+    const padded = String(nextN).padStart(2, "0");
+    const id = `image-${padded}`;
+    const safeTitle = escapeHtml(title);
+
+    const imgPaths = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
+
+      setStatus(`사진 압축 중… (${i + 1}/${files.length})`);
+      const uploadBlob = isGif ? file : await compressImage(file);
+      const ext = isGif ? "gif" : (uploadBlob.type === "image/png" ? "png" : "jpg");
+      const imgPath = files.length > 1 ? `img/${id}-${i + 1}.${ext}` : `img/${id}.${ext}`;
+
+      setStatus(`사진 업로드 중… (${i + 1}/${files.length})`);
+      const fileB64 = await readFileAsBase64(uploadBlob);
+      await putFile(imgPath, fileB64, `Add gallery photo ${id} (${i + 1}/${files.length})`);
+      imgPaths.push(imgPath);
+    }
+
+    setStatus("본문 글 생성 중…");
+    const postHtml =
+`<div class="feed-card">
+  <div class="card-header"><span class="card-icon">♡</span><span class="card-title">${safeTitle}</span></div>
+${imgPaths.map(p => `  <img class="gallery-photo" src="${p}" alt="${safeTitle}" style="margin-bottom:14px;">`).join("\n")}
+</div>
+`;
+    await putFile(`posts/gallery/${id}.html`, utf8ToBase64(postHtml), `Add post for ${id}`);
+
+    setStatus("gallery.json 업데이트 중…");
+    const entry = { id, thumbLabel: `IMAGE ${padded}`, thumb: imgPaths[0], group };
+    // 움짤이 대표사진이면 목록용으로 가벼운 정지 이미지를 따로 만들어요 (아이폰에서 큰 GIF 썸네일이 깨져 보여서)
+    if (/\.gif$/i.test(imgPaths[0])) {
+      setStatus("움짤 썸네일 만드는 중…");
+      const still = await compressImage(files[0], 900, 0.88);
+      const stillPath = `img/${id}-thumb.jpg`;
+      await putFile(stillPath, await readFileAsBase64(still), `Add still thumbnail for ${id}`);
+      entry.thumb = stillPath; entry.thumbOf = imgPaths[0];
+    }
+    if (blur) entry.blur = true;
+    gallery.unshift(entry);
+    const newJsonText = JSON.stringify(gallery, null, 2) + "\n";
+    await putFile("data/gallery.json", utf8ToBase64(newJsonText), `Add ${id} to gallery.json`, jsonFile.sha);
+    setStatus("저장 중…");
+    await window.__batch.commit(`Add gallery post ${id}: ${title}`);
+
+    setStatus(`완료! ${id}로 등록됐어요 (사진 ${imgPaths.length}장). 1~2분 후 사이트에 반영돼요.`, "done");
+    picked.forEach(p => URL.revokeObjectURL(p.url)); picked = []; renderPicked();
+    titleInput.value = "";
+    blurCheck.checked = false;
+  } catch (err) {
+    setStatus(err.message, "error");
+  } finally {
+    window.__batch = null;
+    uploadBtn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
