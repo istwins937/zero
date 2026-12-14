@@ -125,6 +125,15 @@
     <label for="blur-check">썸네일 블러 처리 (NSFW 등 주의 표시)</label>
   </div>
 
+  <div class="checkbox-row">
+    <input type="checkbox" id="lock-check">
+    <label for="lock-check">비밀번호로 잠그기 (목록에는 잠김 표시만 보이고, 사진 파일도 암호화돼요)</label>
+  </div>
+  <div id="password-row" style="display:none;">
+    <label for="lock-password">비밀번호</label>
+    <input type="text" id="lock-password" placeholder="이 사진을 열 때 쓸 비밀번호">
+  </div>
+
   <button id="upload-btn">업로드</button>
   <p class="status" id="status"></p>
 </main>
@@ -140,6 +149,10 @@ const photoInput = document.getElementById("photo");
 const titleInput = document.getElementById("title");
 const groupSelect = document.getElementById("group");
 const blurCheck = document.getElementById("blur-check");
+const lockCheck = document.getElementById("lock-check");
+const passwordRow = document.getElementById("password-row");
+const passwordInput = document.getElementById("lock-password");
+lockCheck.addEventListener("change", () => { passwordRow.style.display = lockCheck.checked ? "block" : "none"; });
 const uploadBtn = document.getElementById("upload-btn");
 const status = document.getElementById("status");
 
@@ -206,6 +219,20 @@ function readFileAsBase64(file) {
 // bigger than they'll ever render at — that's most of the site's slow
 // load. Downscale to a sane max dimension and re-encode as JPEG before
 // upload so the repo (and every visitor's download) stays light.
+// 잠긴 글·사진: 사진을 따로 올리지 않고 암호화되는 본문 안에 통째로 넣어요 (img 폴더에 남지 않게)
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
+}
+function bytesToBase64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+// 키트의 잠긴 글과 같은 방식 (PBKDF2 + AES-GCM)
+async function encryptPost(password, plaintext) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const baseKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, baseKey, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext));
+  return `<div class="locked-post" data-salt="${bytesToBase64(salt)}" data-iv="${bytesToBase64(iv)}" data-cipher="${bytesToBase64(new Uint8Array(cipher))}"></div>`;
+}
+
 async function compressImage(file, maxDim = 1600, quality = 0.85) {
   const png = window.cleanTransparent ? await cleanTransparent(file) : null; // 투명 사진은 PNG 그대로
   if (png) return png;
@@ -267,7 +294,10 @@ uploadBtn.addEventListener("click", async () => {
   const title = titleInput.value.trim();
   const group = groupSelect.value;
   const blur = blurCheck.checked;
+  const locked = lockCheck.checked;
+  const password = passwordInput.value;
   const files = picked.map(p => p.file);
+  if (locked && !password) { setStatus("잠그려면 비밀번호도 입력해주세요.", "error"); return; }
 
   if (!token || !title || !files.length) {
     setStatus("토큰, 제목, 사진을 모두 입력해주세요.", "error");
@@ -296,6 +326,33 @@ uploadBtn.addEventListener("click", async () => {
     const padded = String(nextN).padStart(2, "0");
     const id = `image-${padded}`;
     const safeTitle = escapeHtml(title);
+
+    if (locked) {
+      // 잠긴 사진: 사진을 본문 안에 넣고 본문째 암호화해요. img 폴더에는 아무것도 안 올라가요.
+      const srcs = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
+        setStatus(`사진 압축·암호화 준비 중… (${i + 1}/${files.length})`);
+        srcs.push(await blobToDataUrl(isGif ? file : await compressImage(file)));
+      }
+      const plain =
+`<div class="feed-card">
+  <div class="card-header"><span class="card-icon">♡</span><span class="card-title">${safeTitle}</span></div>
+${srcs.map(p => `  <img class="gallery-photo" src="${p}" alt="${safeTitle}" style="margin-bottom:14px;">`).join("\n")}
+</div>
+`;
+      setStatus("암호화 중…");
+      await putFile(`posts/gallery/${id}.html`, utf8ToBase64(await encryptPost(password, plain)), `Add locked post for ${id}`);
+      gallery.unshift({ id, thumbLabel: `IMAGE ${padded}`, thumb: "", group, locked: true });
+      await putFile("data/gallery.json", utf8ToBase64(JSON.stringify(gallery, null, 2) + "\n"), `Add ${id} to gallery.json`, jsonFile.sha);
+      setStatus("저장 중…");
+      await window.__batch.commit(`Add locked gallery post ${id}`);
+      setStatus(`완료! ${id}로 잠가서 등록됐어요 (사진 ${srcs.length}장). 1~2분 후 사이트에 반영돼요.`, "done");
+      picked.forEach(p => URL.revokeObjectURL(p.url)); picked = []; renderPicked();
+      titleInput.value = ""; blurCheck.checked = false; lockCheck.checked = false; passwordInput.value = ""; passwordRow.style.display = "none";
+      return;
+    }
 
     const imgPaths = [];
     for (let i = 0; i < files.length; i++) {

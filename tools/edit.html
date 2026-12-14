@@ -116,7 +116,7 @@
 
   <label for="category">카테고리</label>
   <select id="category"></select>
-  <script>(function(){var s=document.currentScript.previousElementSibling,L=SITE_CONFIG.labels||{};["gallery"].forEach(function(k){var o=document.createElement("option");o.value=k;o.textContent=L[k]||k;s.appendChild(o);});})();</script>
+  <script>(function(){var s=document.currentScript.previousElementSibling,L=SITE_CONFIG.labels||{};["diary","gallery"].forEach(function(k){var o=document.createElement("option");o.value=k;o.textContent=L[k]||k;s.appendChild(o);});})();</script>
 
   <label for="post-select">수정할 글</label>
   <select id="post-select">
@@ -170,7 +170,9 @@
       <p class="hint" style="margin-top:14px;">갤러리 글은 제목만 바뀌고 번호(id)는 그대로 유지돼요.</p>
     </div>
 
+    <p class="hint" id="locked-note" style="display:none;margin-top:14px;">🔒 잠긴 사진이에요. 잠긴 사진은 내용을 고칠 수 없고, 통째로 삭제만 할 수 있어요.</p>
     <button id="save-btn" type="button">저장</button>
+    <button id="del-btn" type="button" class="secondary" style="margin-left:8px;background:#e2434d;color:#fff;">이 글 삭제</button>
   </div>
 
   <p class="status" id="status"></p>
@@ -205,6 +207,9 @@ const galleryBlurCheck = document.getElementById("gallery-blur-check");
 const existingPhotosContainer = document.getElementById("existing-photos");
 const galleryAddPhotoInput = document.getElementById("gallery-add-photo");
 const saveBtn = document.getElementById("save-btn");
+const delBtn = document.getElementById("del-btn");
+const lockedNote = document.getElementById("locked-note");
+function plainMode() { lockedNote.style.display = "none"; saveBtn.style.display = ""; }
 const status = document.getElementById("status");
 
 const savedToken = localStorage.getItem("gh_token");
@@ -423,6 +428,7 @@ const draft = Draft({
 });
 
 async function openPostForEditing(plainContent) {
+  plainMode();
   titleInput.value = currentPost.title;
   editor.setMode(currentPost.category === "diary" ? "pre-line" : "normal");
   editor.setHTML(plainContent);
@@ -527,11 +533,66 @@ galleryAddPhotoInput.addEventListener("change", () => {
   renderPhotoList();
 });
 
+// 잠긴 글·사진: 사진을 따로 올리지 않고 암호화되는 본문 안에 통째로 넣어요 (img 폴더에 남지 않게)
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
+}
+
+// 글·사진 통째로 지우기: 본문 파일, 목록 항목, 그 글에만 쓰인 사진 파일까지 한 번에 지워요
+async function deleteCurrentPost() {
+  if (!currentPost) return;
+  const token = tokenInput.value.trim();
+  const { category, title: id } = currentPost;
+  const name = titleInput.value.trim() || id;
+  if (!confirm(`"${name}" 을(를) 삭제할까요? 되돌릴 수 없어요.`)) return;
+  delBtn.disabled = true; saveBtn.disabled = true;
+  try {
+    window.__batch = await GHBatch.start(token);
+    setStatus("지우는 중…");
+    const file = await getFile(`posts/${category}/${id}.html`, token);
+    const html = base64ToUtf8(file.content);
+    const jsonFile = await getFile(`data/${category}.json`, token);
+    const list = JSON.parse(base64ToUtf8(jsonFile.content));
+    const entry = list.find(x => x.id === id) || {};
+    const imgs = new Set([...html.matchAll(/<img[^>]*\ssrc="(img\/[^"]+)"/g)].map(m => m[1]));
+    [entry.thumb, entry.thumbOf].forEach(p => { if (p && /^img\//.test(p)) imgs.add(p); });
+    imgs.forEach(p => window.__batch.del(p));
+    window.__batch.del(`posts/${category}/${id}.html`);
+    const rest = list.filter(x => x.id !== id);
+    await putFile(`data/${category}.json`, utf8ToBase64(JSON.stringify(rest, null, 2) + "\n"), `Remove ${id}`, jsonFile.sha, token);
+    await window.__batch.commit(`Delete ${category} post: ${id}`);
+    draft.clear && draft.clear();
+    await loadPostList();
+    editFields.style.display = "none";
+    setStatus(`완료! "${name}" 을(를) 지웠어요. 1~2분 후 사이트에 반영돼요.`, "done");
+  } catch (err) {
+    setStatus(err.message, "error");
+  } finally {
+    window.__batch = null;
+    delBtn.disabled = false; saveBtn.disabled = false;
+  }
+}
+
 async function openGalleryPostForEditing(token, id) {
   try {
     setStatus("글 불러오는 중…");
     const file = await getFile(`posts/gallery/${id}.html`, token);
     const html = base64ToUtf8(file.content);
+    if (parseLockedPost(html)) {
+      // 잠긴 사진은 고칠 수 없고 삭제만 돼요
+      const jf = await getFile(`data/gallery.json`, token);
+      const en = JSON.parse(base64ToUtf8(jf.content)).find(x => x.id === id);
+      currentPost = { category: "gallery", title: id, sha: file.sha, locked: true, lockedGallery: true };
+      titleInput.value = (en && en.thumbLabel) || id;
+      textFields.style.display = "none";
+      galleryFields.style.display = "none";
+      lockedNote.style.display = "block";
+      saveBtn.style.display = "none";
+      editFields.style.display = "block";
+      setStatus("");
+      return;
+    }
+    plainMode();
     const titleMatch = html.match(/class="card-title">([^<]*)</);
     const title = titleMatch ? titleMatch[1] : "";
     const photoSrcs = [...html.matchAll(/<img[^>]*class="gallery-photo"[^>]*src="([^"]+)"/g)].map(m => m[1]);
@@ -701,8 +762,10 @@ ${finalPhotos.map(p => `  <img class="gallery-photo" src="${p}" alt="${safeTitle
   }
 }
 
+delBtn.addEventListener("click", deleteCurrentPost);
+
 saveBtn.addEventListener("click", async () => {
-  if (!currentPost) return;
+  if (!currentPost || currentPost.lockedGallery) return;
   if (currentPost.category === "gallery") {
     await saveGalleryPost();
     return;
@@ -738,17 +801,30 @@ saveBtn.addEventListener("click", async () => {
       throw new Error(`이미 "${newTitle}"라는 제목의 글이 있어요. 다른 제목을 써주세요.`);
     }
 
-    const content = await editor.finalize(async (file, i, n) => {
+    let content = await editor.finalize(async (file, i, n) => {
       const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name);
       setStatus(`사진 압축 중… (${i}/${n})`);
       // GIF 말고는 항상 JPG로 다시 그려서 올려요 (촬영 정보·프롬프트 같은 메타데이터가 남지 않게)
       const blob = isGif ? file : await compressImage(file);
+      if (locked) return blobToDataUrl(blob); // 잠긴 글: 사진도 본문과 함께 암호화돼요
       const imgPath = `img/${crypto.randomUUID()}.${isGif ? "gif" : (blob.type === "image/png" ? "png" : "jpg")}`;
       setStatus(`사진 업로드 중… (${i}/${n})`);
       await putFile(imgPath, await readFileAsBase64(blob), `Add photo for post: ${newTitle}`, undefined, token);
       return imgPath;
     });
 
+    if (locked) {
+      // 예전에 따로 올라간 사진(img/…)도 본문 안으로 옮겨서 같이 암호화하고, 원래 파일은 지워요
+      const olds = [...new Set([...content.matchAll(/<img[^>]*\ssrc="(img\/[^"]+)"/g)].map(m => m[1]))];
+      for (let k = 0; k < olds.length; k++) {
+        setStatus(`사진을 글 안으로 옮기는 중… (${k + 1}/${olds.length})`);
+        const r = await fetch(`../${olds[k]}`, { cache: "no-store" });
+        if (!r.ok) continue;
+        const du = await blobToDataUrl(await r.blob());
+        content = content.split(`src="${olds[k]}"`).join(`src="${du}"`);
+        window.__batch.del(olds[k]);
+      }
+    }
     const postBody = locked ? await encryptPost(password, content) : content;
 
     setStatus("본문 저장 중…");
