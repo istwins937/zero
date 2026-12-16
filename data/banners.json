@@ -1,9 +1,14 @@
 [
   {
-    "img": "",
-    "name": "ZERO",
+    "img": "https://club.purewith.me/banner/0813.png",
+    "name": "",
     "link": "https://xn--2o2b110a.love/",
     "mine": true
+  },
+  {
+    "img": "",
+    "name": "ZERO",
+    "link": "https://xn--2o2b110a.love/"
   },
   {
     "img": "https://club.purewith.me/banner/romlia.gif",
