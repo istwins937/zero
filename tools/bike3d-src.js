@@ -1,7 +1,7 @@
 /* ZERO × DR.ROSE — 3D 바이크 (GLB 모델 · 조립 인트로 · 360° 드래그 회전) */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Object3D, Mesh, BufferGeometry, BufferAttribute,
-  DirectionalLight, PMREMGenerator, ACESFilmicToneMapping, SRGBColorSpace, DoubleSide, Matrix4, Vector3, Quaternion
+  DirectionalLight, PMREMGenerator, ACESFilmicToneMapping, SRGBColorSpace, DoubleSide, Matrix4, Vector3, Quaternion, Euler
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -142,7 +142,10 @@ function start(bike, img) {
 
 function run(bike, wrap, renderer, scene, cam, root, scaler, pivots, chunkObjs) {
   var DEG = Math.PI / 180, FOV = 16;
-  var yaw = 0, pitch = 0, t0 = 0, raf = 0, lay = null, vel = 0, homeA = null, started = false, building = false;
+  var qU = new Quaternion(), qB = new Quaternion(), qT = new Quaternion(), eul = new Euler(), AX = new Vector3(1, 0, 0), AY = new Vector3(0, 1, 0);
+  var t0 = 0, raf = 0, lay = null, vx = 0, vy = 0, homeA = null, started = false, building = false;
+  /* 화면 기준으로 돌린다: 좌우 드래그 = 세로축, 상하 드래그 = 가로축 (제한 없이 360°) */
+  function spin(dx, dy) { if (dx) qU.premultiply(qT.setFromAxisAngle(AY, dx * DEG)); if (dy) qU.premultiply(qT.setFromAxisAngle(AX, dy * DEG)); qU.normalize() }
   var reduce = false; try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch (_) { }
   var q = new Quaternion(), axv = new Vector3();
 
@@ -189,7 +192,7 @@ function run(bike, wrap, renderer, scene, cam, root, scaler, pivots, chunkObjs) 
   function frame() {
     raf = 0; if (!lay) return;
     var t = clock(), ci = camIntro(t);
-    root.rotation.set((pitch + ci[1] + 4) * DEG, (yaw + ci[0]) * DEG, 0);
+    qB.setFromEuler(eul.set((ci[1] + 4) * DEG, ci[0] * DEG, 0)); root.quaternion.multiplyQuaternions(qU, qB);
     pose(t);
     renderer.render(scene, cam);
     if (building) {
@@ -201,14 +204,14 @@ function run(bike, wrap, renderer, scene, cam, root, scaler, pivots, chunkObjs) 
       var sd = $('zr-shadow'); if (sd) sd.style.opacity = 1;
       var st2 = $('zr-stage'); if (st2) { st2.classList.remove('flash'); void st2.offsetWidth; st2.classList.add('flash') }
     }
-    if ((started && t < T_END) || down || Math.abs(vel) > .02 || homeA) req();
+    if ((started && t < T_END) || down || Math.abs(vx) + Math.abs(vy) > .02 || homeA) req();
   }
   function req() { if (!raf) raf = requestAnimationFrame(tick) }
   var lastFrame = 0;
   function tick(now) {
     raf = 0; var dt = lastFrame ? Math.min((now - lastFrame) / 1000, .05) : .016; lastFrame = now;
-    if (homeA) { var r = Math.min((now - homeA.s) / homeA.d, 1), e = ease3(r); yaw = homeA.y0 * (1 - e); pitch = homeA.p0 * (1 - e); if (r >= 1) { homeA = null; yaw = 0; pitch = 0 } }
-    else if (!down && Math.abs(vel) > .02) { yaw += vel * dt; vel *= Math.pow(.04, dt) } else if (!down) vel = 0;
+    if (homeA) { var r = Math.min((now - homeA.s) / homeA.d, 1), e = ease3(r); qU.slerpQuaternions(homeA.q0, qT.identity(), e); if (r >= 1) { homeA = null; qU.identity() } }
+    else if (!down && Math.abs(vx) + Math.abs(vy) > .02) { spin(vx * dt, vy * dt); var k = Math.pow(.04, dt); vx *= k; vy *= k } else if (!down) { vx = 0; vy = 0 }
     frame(); if (!raf) lastFrame = 0;
   }
   function intro(delay) {
@@ -225,27 +228,28 @@ function run(bike, wrap, renderer, scene, cam, root, scaler, pivots, chunkObjs) 
   api.busy = function () { return building };
   api.intro = intro;
   api.home = function () {
-    vel = 0; var y = ((yaw % 360) + 540) % 360 - 180;
-    if (Math.abs(y) < .5 && Math.abs(pitch) < .5) { yaw = 0; pitch = 0; frame(); return }
-    homeA = { s: performance.now(), d: 380, y0: y, p0: pitch }; yaw = y; req();
+    vx = vy = 0;
+    if (Math.abs(qU.w) > .99996) { qU.identity(); frame(); return }
+    if (qU.w < 0) { qU.x = -qU.x; qU.y = -qU.y; qU.z = -qU.z; qU.w = -qU.w }
+    homeA = { s: performance.now(), d: 420, q0: qU.clone() }; req();
   };
 
   /* 드래그 회전 */
   var down = false, moved = false, sx = 0, sy = 0, lx = 0, ly = 0, lt = 0;
   bike.addEventListener('pointerdown', function (e) {
     if (building || bike.classList.contains('dash') || bike.classList.contains('ign') || bike.classList.contains('ret')) return;
-    down = true; moved = false; sx = lx = e.clientX; sy = ly = e.clientY; lt = performance.now(); vel = 0; homeA = null;
+    down = true; moved = false; sx = lx = e.clientX; sy = ly = e.clientY; lt = performance.now(); vx = vy = 0; homeA = null;
   });
   window.addEventListener('pointermove', function (e) {
     if (!down) return;
     if (!moved) { if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) < 7) return; moved = true; bike.classList.add('grab'); try { bike.setPointerCapture(e.pointerId) } catch (_) { } }
     var now = performance.now(), dx = e.clientX - lx, dy = e.clientY - ly, dt = Math.max((now - lt) / 1000, .001);
-    yaw += dx * .5; if (e.pointerType !== 'touch') pitch = Math.max(-14, Math.min(40, pitch + dy * .3));
-    vel = vel * .6 + (dx * .5 / dt) * .4; lx = e.clientX; ly = e.clientY; lt = now; req();
+    spin(dx * .5, dy * .5);
+    vx = vx * .6 + (dx * .5 / dt) * .4; vy = vy * .6 + (dy * .5 / dt) * .4; lx = e.clientX; ly = e.clientY; lt = now; req();
   });
   function up() {
     if (!down) return; down = false; bike.classList.remove('grab');
-    if (moved) { api._dragUntil = Date.now() + 350; if (performance.now() - lt > 90) vel = 0; vel = Math.max(-900, Math.min(900, vel)); req() }
+    if (moved) { api._dragUntil = Date.now() + 350; if (performance.now() - lt > 90) vx = vy = 0; vx = Math.max(-900, Math.min(900, vx)); vy = Math.max(-900, Math.min(900, vy)); req() }
   }
   window.addEventListener('pointerup', up);
   window.addEventListener('pointercancel', function () { if (down) { down = false; bike.classList.remove('grab'); if (moved) api._dragUntil = Date.now() + 350 } });
