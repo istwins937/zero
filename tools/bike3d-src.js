@@ -165,6 +165,13 @@ function plan(pieces) {
 
 function start(bike, img) {
   var wrap = document.createElement('div'); wrap.className = 'bk3d';
+  /* 대기 중 살짝 떨리는 느낌 (처음 픽셀 오토바이와 같은 움직임) */
+  try {
+    var css = document.createElement('style');
+    css.textContent = '.bike.idle .bk3d canvas{animation:zrIdle3d .14s steps(2) infinite}@keyframes zrIdle3d{50%{transform:translateY(1px)}}';
+    var rn = bike.getRootNode ? bike.getRootNode() : document;
+    (rn && rn.host ? rn : (document.head || document.documentElement)).appendChild(css);
+  } catch (_) { }
   var renderer;
   try { renderer = new WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' }) } catch (e) { return }
   renderer.setClearColor(0x000000, 0);
@@ -245,7 +252,7 @@ function run(bike, wrap, renderer, scene, cam, root, scaler, pivots, bolts, bms)
     scaler.scale.setScalar(bw * G);
     frame();
   }
-  function clock() { if (typeof api._ft === 'number') return api._ft; return started ? (reduce ? 99 : (performance.now() - t0) / 1000) : -1 }
+  function clock() { if (typeof api._ft === 'number') return api._ft; return 99 } /* 조립 연출 없음: 처음부터 완성된 오토바이 */
   api._frame = function () { frame() };
   function tA(P) { return A_ST + P.ord * A_SPAN }
   function pose(t) {
@@ -306,10 +313,7 @@ function run(bike, wrap, renderer, scene, cam, root, scaler, pivots, bolts, bms)
     setTimeout(function () {
       if (started) return;
       started = true;
-      if (reduce) { frame(); return }
-      building = true;
-      var sd = $('zr-shadow'); if (sd) sd.style.opacity = 0;
-      t0 = performance.now(); req();
+      frame();
     }, delay || 0);
   }
   api.busy = function () { return building };
